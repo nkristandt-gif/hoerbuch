@@ -1,5 +1,6 @@
-import { log, progress } from './store.js';
-import { addOwnBook, allBooks, findBook, loadBooks, removeOwnBook } from './library.js';
+import { log, offlineBooks, progress } from './store.js';
+import * as drive from './drive.js';
+import { addOwnBook, allBooks, clearDownloads, covers, downloadBook, findBook, loadBooks, loadCovers, refresh as refreshLibrary, removeOwnBook, status, storedChapters } from './library.js';
 import * as player from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,6 +9,7 @@ const sheet = $('sheet');
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
 const icons = {
+  more: '<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>',
   play: '<path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z"/>',
   pause: '<rect x="6" y="4" width="4.5" height="16" rx="1.5"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.5"/>',
   moon: '<path d="M20.5 14.6A8.8 8.8 0 0 1 9.4 3.5a.7.7 0 0 0-1-.8 10 10 0 1 0 12.9 12.9.7.7 0 0 0-.8-1z"/>',
@@ -23,7 +25,7 @@ const time = (s) => {
   const m = Math.floor(t / 60) % 60;
   return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(t % 60).padStart(2, '0')}`;
 };
-const cover = (book) => `<div class="cover" style="background-image:url(assets/wash${book.wash}.jpg)" aria-hidden="true">${esc([...book.title][0]?.toUpperCase() ?? '♡')}</div>`;
+const cover = (book) => covers.has(book.id) ? `<div class="cover" style="background-image:url(${covers.get(book.id)})"></div>` : `<div class="cover" style="background-image:url(assets/wash${book.wash}.jpg)" aria-hidden="true">${esc([...book.title][0]?.toUpperCase() ?? '♡')}</div>`;
 
 let toastTimer;
 function toast(text) {
@@ -33,6 +35,11 @@ function toast(text) {
   toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4000);
 }
 const failed = (error) => toast(`Das hat nicht geklappt: ${error.message ?? error}`);
+/** Fehlt der Google-Zugang, holt ihn die App und macht danach mit „intent“ weiter. */
+const playFailed = (intent) => (error) => {
+  if (error instanceof drive.NeedsLogin && navigator.onLine) drive.login({ intent });
+  else failed(error);
+};
 
 // ---------- Ansichten ----------
 let openBookId = null;
@@ -51,7 +58,8 @@ function renderHome() {
   const books = allBooks();
   const last = findBook(progress.lastBook());
   view.innerHTML = `
-    <header><h1 class="script">Hörbuch</h1></header>
+    <header><h1 class="script">Hörbuch</h1><button class="icon" data-act="menu" aria-label="Menü">${icon('more')}</button></header>
+    ${driveCard()}
     ${last ? `<button class="wash big" data-toggle="${last.id}">${icon('play')}<span><b></b><small></small></span></button>` : ''}
     <div class="grid ${rise ? 'rise' : ''}">
       ${books.map((b, i) => `<article class="book" style="--i:${i}">
@@ -59,25 +67,60 @@ function renderHome() {
         <button class="wash" data-toggle="${b.id}"></button>
       </article>`).join('')}
     </div>
-    <section class="card">
+    ${drive.connected() ? '' : `<section class="card">
       <h3>Eigenes Hörbuch testen</h3>
       <p>Wähle Audiodateien aus der Dateien-App. Wenn Google Drive auf dem iPhone installiert ist, findest du dort auch deinen Drive-Ordner.</p>
       <button class="wash" data-act="add">Dateien auswählen</button>
       <input type="file" id="files" accept="audio/*,.mp3,.m4a,.m4b,.aac,.wav,.flac" multiple hidden>
     </section>
-    <section class="card" id="test"></section>`;
+    <section class="card" id="test"></section>`}`;
   rise = false;
   renderTest();
   refresh();
 }
 
+function driveCard() {
+  if (!drive.available()) return '';
+  const card = (text, act, label) => `<section class="card first"><p>${text}</p>${act ? `<button class="wash" data-act="${act}">${label}</button>` : ''}</section>`;
+  if (!drive.connected()) return card('Verbinde die App mit deinem Google Drive, dann erscheinen hier deine Hörbücher aus dem Ordner „Hörbuch“.', 'login', 'Mit Google anmelden');
+  if (status.needsLogin) return card('Der Google-Zugang ist abgelaufen. Geladene Lesungen kannst du weiter hören.', 'login', 'Neu anmelden');
+  if (status.error) return card(esc(status.error), 'refresh', 'Nochmal versuchen');
+  if (status.rootMissing) return card('Ich finde den Ordner „Hörbuch“ in deinem Google Drive nicht.', 'refresh', 'Nochmal versuchen');
+  if (allBooks().length) return '';
+  return status.loading ? card('Hörbücher werden aus Google Drive geladen …') : card('Im Ordner „Hörbuch“ sind noch keine Hörbücher. Lege für jedes Hörbuch einen Unterordner mit den Audiodateien an.', 'refresh', 'Aktualisieren');
+}
+
+let shown = '';
+async function updateLibrary() {
+  if (!drive.connected()) return;
+  const before = shown;
+  const job = refreshLibrary();
+  if (!allBooks().length) render();
+  await job;
+  shown = JSON.stringify([allBooks(), status]);
+  if (shown !== before) render();
+  await loadCovers(render);
+}
+
+const downloading = new Set();
+async function showStored(book) {
+  const count = await storedChapters(book);
+  const button = $('offline');
+  if (!button || openBookId !== book.id) return;
+  const total = book.chapters.length;
+  const busy = downloading.has(book.id);
+  setText(button, busy ? `Wird geladen: ${count} von ${total}` : offlineBooks.has(book.id) && count === total ? 'Offline gespeichert · Entfernen' : 'Ganz offline laden');
+  button.disabled = busy;
+}
+
 function renderBook(book) {
   view.innerHTML = `
     <header><button class="icon" data-act="home" aria-label="Zurück">${icon('back')}</button>
-      ${book.demo ? '' : '<button class="link" data-act="delete">Löschen</button>'}</header>
+      ${book.drive ? '<button class="link" id="offline" data-act="offline"></button>' : book.demo ? '' : '<button class="link" data-act="delete">Löschen</button>'}</header>
     <div class="head">${cover(book)}<h2>${esc(book.title)}</h2></div>
     <button class="wash big" data-toggle="${book.id}">${icon('play')}<span><b></b><small></small></span></button>
     <div class="chapters">${book.chapters.map((c, i) => `<button data-chapter="${i}"><span>${esc(c.title)}</span><small></small></button>`).join('')}</div>`;
+  if (book.drive) showStored(book);
   refresh();
 }
 
@@ -231,11 +274,57 @@ view.addEventListener('change', (e) => {
 // ---------- Bedienung ----------
 const toggleBook = (book) => {
   if (playingBook(book)) player.pause();
-  else player.resumeBook(book).catch(failed);
+  else player.resumeBook(book).catch(playFailed({ book: book.id }));
 };
 const actions = {
   home() { openBookId = null; render(); scrollTo(0, 0); },
   add() { $('files').click(); },
+  login() { drive.login({ silent: false }); },
+  menu() {
+    openSheet('menu', `<h2>Menü</h2><div class="opts">
+      ${drive.connected() ? `<button class="wide" data-act="refresh">Hörbücher aktualisieren</button>
+      <button class="wide" data-act="clear">Geladene Lesungen löschen</button>
+      <button class="wide" data-act="logout">Von Google abmelden</button>` : ''}
+      <button class="wide" data-act="report">Testbericht kopieren</button></div>${closeButton}`);
+  },
+  async refresh() {
+    sheet.close();
+    if (!drive.hasToken() && navigator.onLine) { drive.login(); return; }
+    toast('Wird aktualisiert …');
+    await updateLibrary();
+    toast(status.error ?? 'Alles ist auf dem neuesten Stand.');
+  },
+  async clear() {
+    player.stop();
+    await clearDownloads();
+    sheet.close();
+    toast('Gelöscht. Beim Hören werden die Lesungen wieder geladen.');
+  },
+  async logout() {
+    player.stop();
+    await clearDownloads();
+    drive.logout();
+    await loadBooks();
+    sheet.close();
+    render();
+  },
+  async offline() {
+    const book = findBook(openBookId);
+    if (offlineBooks.has(book.id) && await storedChapters(book) === book.chapters.length) {
+      if (player.state.book?.id === book.id) player.stop();
+      await clearDownloads(book);
+      showStored(book);
+      return;
+    }
+    downloading.add(book.id);
+    showStored(book);
+    try {
+      await downloadBook(book, () => showStored(book));
+      toast(`„${book.title}“ ist jetzt offline gespeichert.`);
+    } catch (error) { playFailed({ open: book.id })(error); }
+    downloading.delete(book.id);
+    showStored(book);
+  },
   close() { sheet.close(); },
   prev() { player.skip(-1); },
   next() { player.skip(1); },
@@ -269,6 +358,7 @@ const actions = {
     actions.home();
   },
   async report() {
+    if (sheet.open) sheet.close();
     const text = report();
     try {
       await navigator.clipboard.writeText(text);
@@ -288,7 +378,7 @@ document.addEventListener('click', (e) => {
     const book = findBook(openBookId);
     const p = started(book) ? place(book) : null;
     if (p?.index === Number(chapter)) toggleBook(book);
-    else player.playChapter(book, Number(chapter)).catch(failed);
+    else player.playChapter(book, Number(chapter)).catch(playFailed({ book: book.id, index: Number(chapter) }));
   } else if (sleep) {
     player.setSleep(sleep === 'off' ? null : sleep === 'chapter' ? sleep : Number(sleep));
     sheet.close();
@@ -299,10 +389,15 @@ $('miniOpen').addEventListener('click', playerSheet);
 $('miniPlay').addEventListener('click', actions.toggle);
 player.onChange(() => { if (!document.hidden) refresh(); });
 document.addEventListener('playererror', () => toast('Diese Datei kann das iPhone nicht abspielen.'));
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderTest(); refresh(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !view.hidden) { renderTest(); refresh(); updateLibrary(); } });
+setInterval(() => { if (!document.hidden && !view.hidden && drive.hasToken()) updateLibrary(); }, 5 * 60e3);
 
 // ---------- Start: Harfe, Schriftzug, dann steigen die Hörbücher auf ----------
+const returned = drive.available() ? await drive.begin() : {};
+if (returned === null) await new Promise(() => {}); // wechselt gerade zu Google
 const ready = loadBooks().catch((error) => log.add('speicher-fehler', { info: String(error) }));
+const intent = returned.intent;
+document.body.classList.add('ready');
 const harp = new Audio('assets/harp.mp3');
 harp.preload = 'auto';
 
@@ -328,7 +423,10 @@ async function enter() {
   await ready;
   $('splash').classList.add('gone');
   view.hidden = $('dock').hidden = false;
+  if (intent?.open) openBookId = intent.open;
   render();
+  if (returned.error) toast(returned.error);
+  updateLibrary();
   setTimeout(() => { $('splash').hidden = true; }, 500);
 }
 $('splash').addEventListener('click', () => {
@@ -336,6 +434,13 @@ $('splash').addEventListener('click', () => {
   if (phase) return;
   phase = 1;
   player.unlock();
+  const wanted = intent?.book && findBook(intent.book);
+  if (wanted) { // zurück von Google: direkt weiterspielen
+    const start = intent.index === undefined ? player.resumeBook(wanted) : player.playChapter(wanted, intent.index);
+    start.catch(failed);
+    enter();
+    return;
+  }
   harp.play().catch(() => {});
   $('splash').classList.add('fly');
   fly().then(enter, enter);

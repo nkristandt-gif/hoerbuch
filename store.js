@@ -45,6 +45,18 @@ export const log = {
   clear: () => write('log', []),
 };
 
+/** Zuletzt gelesener Stand des Drive-Ordners, damit die App sofort und offline startet. */
+export const driveLibrary = {
+  get: () => read('driveLibrary', []),
+  set: (books) => write('driveLibrary', books),
+};
+
+/** Bücher, die ganz auf dem Gerät bleiben sollen. */
+export const offlineBooks = {
+  has: (id) => read('offline', []).includes(id),
+  set: (id, on) => write('offline', [...read('offline', []).filter((x) => x !== id), ...(on ? [id] : [])]),
+};
+
 let opening;
 function db() {
   opening ??= new Promise((resolve, reject) => {
@@ -70,6 +82,7 @@ async function tx(store, mode, run) {
 
 export const audioFiles = {
   get: (id) => tx('audio', 'readonly', (s) => s.get(id)),
+  keys: () => tx('audio', 'readonly', (s) => s.getAllKeys()),
   put: (id, blob) => tx('audio', 'readwrite', (s) => s.put(blob, id)),
   remove: (id) => tx('audio', 'readwrite', (s) => s.delete(id)),
 };

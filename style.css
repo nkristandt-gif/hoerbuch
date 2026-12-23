@@ -101,3 +101,6 @@ dialog .wash { width: 100%; margin-top: 14px; }
 #love { position: absolute; left: 0; top: 0; font: 64px/1.4 "Great Vibes", cursive; padding: 0 .3em; white-space: nowrap; visibility: hidden; color: transparent; background: linear-gradient(90deg, #CC6B4D, #D9736D, #D08A2E); -webkit-background-clip: text; background-clip: text; }
 #splash.fly #love { visibility: visible; }
 @media (prefers-reduced-motion: reduce) { .grid.rise .book, dialog[open] { animation: none; } }
+.card.first { margin: 0 0 20px; }
+body:not(.ready) #tapHint em { visibility: hidden; }
+.link:disabled { color: var(--soft); }

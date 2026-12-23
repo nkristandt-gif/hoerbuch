@@ -3,7 +3,7 @@
 // Deshalb steht das Audio-Element auf „loop“: Am Ende springt es an den Anfang zurück, statt zu enden.
 // Diesen Rücksprung erkennen wir und wechseln sofort zur nächsten, schon geladenen Lesung.
 import { log, progress } from './store.js';
-import { chapterBlob } from './library.js';
+import { chapterBlob, covers, loadAhead } from './library.js';
 
 const audio = document.getElementById('audio');
 audio.loop = true;
@@ -58,7 +58,8 @@ function dropNext() {
 }
 
 async function preloadNext() {
-  const following = state.book?.chapters[state.index + 1];
+  const { book, index } = state;
+  const following = book?.chapters[index + 1];
   if (!following || next?.id === following.id) return;
   dropNext();
   const entry = { id: following.id, url: null };
@@ -66,6 +67,7 @@ async function preloadNext() {
   try {
     const blob = await chapterBlob(following);
     if (next === entry) entry.url = URL.createObjectURL(blob);
+    if (state.book === book && state.index === index) loadAhead(book, index).catch(() => {});
   } catch (error) {
     if (next === entry) next = null;
     log.add('vorladen-fehler', { info: String(error.message ?? error) });
@@ -300,12 +302,13 @@ function registerButtons() {
 function updateSession() {
   if (!('mediaSession' in navigator) || !state.book) return;
   const c = chapter();
-  const key = `${c.id}`;
+  const cover = covers.get(state.book.id);
+  const key = `${c.id}${cover ? '+cover' : ''}`;
   if (updateSession.key !== key) {
     updateSession.key = key;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: c.title, artist: state.book.title, album: 'Hörbuch',
-      artwork: [{ src: new URL(`assets/wash${state.book.wash}.jpg`, location.href).href, sizes: '640x640', type: 'image/jpeg' }],
+      artwork: [{ src: cover ?? new URL(`assets/wash${state.book.wash}.jpg`, location.href).href, sizes: '600x600', type: 'image/jpeg' }],
     });
   }
   navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';

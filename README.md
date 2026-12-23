@@ -1,10 +1,12 @@
 # Hörbuch (Web-App)
 
 Hörbuch-Player für den iPhone-Home-Bildschirm, ohne App Store und ohne Build-Schritt.
-Diese erste Version prüft, ob die Wiedergabe bei gesperrtem Bildschirm zuverlässig läuft.
+Die Hörbücher kommen aus dem Google-Drive-Ordner „Hörbuch“ (nur Lesezugriff).
 
 - `player.js`: Wiedergabe, Sleeptimer, Sperrbildschirm-Tasten (samt Umgehung des iOS-Fehlers beim Dateiwechsel)
-- `library.js`: Testbücher und eigene Dateien
+- `config.js`: Google-Client-ID (Typ Webanwendung, Weiterleitungs-URI = Adresse der App mit `/` am Ende)
+- `drive.js`: Google-Anmeldung und Lesen des Drive-Ordners
+- `library.js`: Hörbücher, Vorausladen und Offline-Speicher
 - `store.js`: Fortschritt, Testprotokoll, gespeicherte Audiodateien
 - `app.js`: Oberfläche und Startanimation
 - `sw.js`: Offline-Start

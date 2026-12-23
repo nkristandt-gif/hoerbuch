@@ -1,7 +1,7 @@
 // Hält die App offline bereit. Online kommt immer die neueste Version.
 // Audiodateien laufen nicht hierüber, die speichert die App selbst.
-const CACHE = 'hoerbuch-v1';
-const SHELL = ['./', 'style.css', 'app.js', 'player.js', 'library.js', 'store.js', 'manifest.webmanifest',
+const CACHE = 'hoerbuch-v2';
+const SHELL = ['./', 'style.css', 'app.js', 'player.js', 'library.js', 'store.js', 'drive.js', 'config.js', 'manifest.webmanifest',
   'assets/great_vibes.ttf', 'assets/harp.mp3', 'assets/watercolor_background.jpg', 'assets/icon-192.png',
   ...[0, 1, 2, 3, 4, 5].map((i) => `assets/wash${i}.jpg`)];
 
